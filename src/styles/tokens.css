@@ -76,13 +76,13 @@
      â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
 
   /* Backgrounds - Enhanced with subtle gradients consideration */
-  --bg-primary: #0a0a0a;
-  --bg-secondary: #121212;
-  --bg-tertiary: #1a1a1a;
-  --bg-hover: #242424;
-  --bg-active: #2d2d2d;
-  --bg-elevated: #1e1e1e;
-  --bg-input: #161616;
+  --bg-primary: #08090a;
+  --bg-secondary: #0d0f12;
+  --bg-tertiary: #13151a;
+  --bg-hover: #1f232b;
+  --bg-active: #272b34;
+  --bg-elevated: #1a1d24;
+  --bg-input: #121419;
   --bg-overlay: rgba(0, 0, 0, 0.75);
   --bg-overlay-light: rgba(0, 0, 0, 0.45);
   --bg-canvas: #000000;
@@ -93,7 +93,7 @@
   --border-color: rgba(255, 255, 255, 0.06);
   --border-subtle: rgba(255, 255, 255, 0.08);
   --border-strong: rgba(255, 255, 255, 0.12);
-  --border-focus: var(--blue-500);
+  --border-focus: var(--purple-500);
   --border-divider: rgba(255, 255, 255, 0.04);
 
   /* Text - Better contrast and hierarchy */
@@ -106,16 +106,16 @@
   --text-link: var(--blue-300);
 
   /* Accent (primary action color) - Enhanced with better states */
-  --accent: #2d8ceb;
-  --accent-hover: #4da3f0;
-  --accent-active: #1a5fb0;
-  --accent-dim: rgba(45, 140, 235, 0.12);
-  --accent-subtle: rgba(45, 140, 235, 0.08);
-  --accent-disabled: rgba(45, 140, 235, 0.4);
+  --accent: #7c3aed;
+  --accent-hover: #8b5cf6;
+  --accent-active: #6d28d9;
+  --accent-dim: rgba(124, 58, 237, 0.15);
+  --accent-subtle: rgba(124, 58, 237, 0.10);
+  --accent-disabled: rgba(124, 58, 237, 0.4);
 
-  /* Timeline accent (slightly different blue for timeline elements) */
-  --accent-timeline: #2997E5;
-  --accent-timeline-hover: var(--blue-600);
+  /* Timeline accent (violet brand for timeline elements) */
+  --accent-timeline: #8b5cf6;
+  --accent-timeline-hover: var(--purple-400);
 
   /* Status colors */
   --danger: var(--red-600);
@@ -169,7 +169,7 @@
   /* â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
      TYPOGRAPHY
      â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â• */
-  --font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-mono: 'SF Mono', 'Cascadia Code', 'Consolas', monospace;
 
   --font-2xs: 9px;
