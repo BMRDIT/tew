@@ -1,0 +1,594 @@
+// Clip-related actions slice - Coordinator
+// Delegates to specialized modules in ./clip/ and ./helpers/
+// Reduced from ~2031 LOC to ~650 LOC (68% reduction)
+
+import type { TimelineClip, TimelineTrack } from '../../types';
+import type { CoreClipActions, SliceCreator } from './types';
+import { DEFAULT_TRANSFORM } from './constants';
+import { Logger } from '../../services/logger';
+import { cloneClipNodeGraph } from '../../services/nodeGraph';
+
+const log = Logger.create('ClipSlice');
+
+function isPlaneClip(clip: TimelineClip): boolean {
+  return clip.source?.type === 'video' || clip.source?.type === 'image';
+}
+
+function isVisualClipSourceType(sourceType: string | undefined): boolean {
+  return sourceType === 'video' ||
+    sourceType === 'image' ||
+    sourceType === 'text' ||
+    sourceType === 'solid' ||
+    sourceType === 'model' ||
+    sourceType === 'camera' ||
+    sourceType === 'gaussian-avatar' ||
+    sourceType === 'gaussian-splat' ||
+    sourceType === 'splat-effector' ||
+    sourceType === 'math-scene' ||
+    sourceType === 'motion-shape' ||
+    sourceType === 'motion-null' ||
+    sourceType === 'motion-adjustment' ||
+    isVectorAnimationSourceType(sourceType);
+}
+
+function isTrackLocked(tracks: TimelineTrack[], trackId: string | undefined): boolean {
+  return !!trackId && tracks.find(t => t.id === trackId)?.locked === true;
+}
+
+function isClipOnLockedTrack(clips: TimelineClip[], tracks: TimelineTrack[], clipId: string): boolean {
+  const clip = clips.find(c => c.id === clipId);
+  return isTrackLocked(tracks, clip?.trackId);
+}
+
+/** Deep clone properties that must not be shared between split clips */
+function deepCloneClipProps(clip: TimelineClip): Partial<TimelineClip> {
+  return {
+    transform: structuredClone(clip.transform),
+    effects: clip.effects.map(e => structuredClone(e)),
+    ...(clip.colorCorrection ? { colorCorrection: structuredClone(clip.colorCorrection) } : {}),
+    ...(clip.nodeGraph ? { nodeGraph: cloneClipNodeGraph(clip.nodeGraph) } : {}),
+    ...(clip.masks ? { masks: clip.masks.map(m => structuredClone(m)) } : {}),
+    ...(clip.textProperties ? { textProperties: structuredClone(clip.textProperties) } : {}),
+    ...(clip.transitionIn ? { transitionIn: structuredClone(clip.transitionIn) } : {}),
+    ...(clip.transitionOut ? { transitionOut: structuredClone(clip.transitionOut) } : {}),
+    ...(clip.analysis ? { analysis: structuredClone(clip.analysis) } : {}),
+  };
+}
+
+// Import extracted modules
+import { applyAddClipAction } from './clip/addClipAction';
+import {
+  applyAddCompClipAction,
+  refreshCompClipNestedDataAction,
+} from './clip/compositionClipActions';
+import {
+  cancelAudioAnalysisForClipAction,
+  generateWaveformForClipAction,
+} from './clip/clipWaveformAnalysisActions';
+import { generateProcessedWaveformForClipAction } from './clip/clipProcessedWaveformAnalysisActions';
+import {
+  generateLoudnessForClipAction,
+  generateSpectrogramForClipAction,
+} from './clip/clipPreparedAudioAnalysisActions';
+import {
+  generateBeatOnsetForClipAction,
+  generateFrequencyPhaseForClipAction,
+} from './clip/clipRhythmFrequencyAnalysisActions';
+import { generateMidiNoteId } from './helpers/idGenerator';
+import { partitionMidiNotesAtCut } from '../../services/midi/midiClipTiming';
+import { cleanupDeletedClipResources } from './deletedClipResources';
+import {
+  applyClipUpdatesWithAudioAnalysisInvalidation,
+  clearProcessedAudioAnalysisRefs,
+} from './helpers/audioAnalysisStateHelpers';
+import {
+  cloneLinkedSourceForPart,
+  cloneSourceForPart,
+  getSourceForFirstSplitPart,
+} from './editOperations/splitBatchOperations';
+import { isVectorAnimationSourceType } from '../../types/vectorAnimation';
+
+export const createClipSlice: SliceCreator<CoreClipActions> = (set, get) => ({
+  addClip: (...args) => applyAddClipAction({ set, get }, ...args),
+
+  addCompClip: (...args) => applyAddCompClipAction({ set, get }, ...args),
+
+  removeClip: (id) => {
+    const { clips, tracks, selectedClipIds, updateDuration, invalidateCache } = get();
+    const clipToRemove = clips.find(c => c.id === id);
+    if (!clipToRemove) return;
+
+    // Determine whether to also remove the linked clip:
+    // Only remove linked clip if it is also currently selected
+    const linkedId = clipToRemove.linkedClipId;
+    const removeLinked = !!(linkedId && selectedClipIds.has(linkedId));
+    const idsToRemove = new Set([id]);
+    if (removeLinked && linkedId) idsToRemove.add(linkedId);
+    if ([...idsToRemove].some(removeId => isClipOnLockedTrack(clips, tracks, removeId))) {
+      log.warn('Cannot remove clip from locked track', { id });
+      return;
+    }
+
+    cleanupDeletedClipResources(clips.filter(clip => idsToRemove.has(clip.id)));
+
+    const newSelectedIds = new Set(selectedClipIds);
+    for (const removeId of idsToRemove) newSelectedIds.delete(removeId);
+
+    // Build updated clips: remove the clip(s) and clear linkedClipId on the survivor
+    const updatedClips = clips
+      .filter(c => !idsToRemove.has(c.id))
+      .map(c => {
+        // If a surviving clip was linked to a removed clip, clear the link
+        if (c.linkedClipId && idsToRemove.has(c.linkedClipId)) {
+          return { ...c, linkedClipId: undefined };
+        }
+        return c;
+      });
+
+    set({
+      clips: updatedClips,
+      selectedClipIds: newSelectedIds,
+    });
+    updateDuration();
+    invalidateCache();
+  },
+
+  moveClip: (id, newStartTime, newTrackId, skipLinked = false, skipGroup = false, skipTrim = false, excludeClipIds?: string[]) => {
+    const { clips, tracks, updateDuration, getSnappedPosition, getPositionWithResistance, trimOverlappingClips, invalidateCache } = get();
+    const movingClip = clips.find(c => c.id === id);
+    if (!movingClip) return;
+
+    const targetTrackId = newTrackId ?? movingClip.trackId;
+    if (isTrackLocked(tracks, movingClip.trackId) || isTrackLocked(tracks, targetTrackId)) {
+      log.warn('Cannot move clip on or into locked track', { id, targetTrackId });
+      return;
+    }
+    const linkedClip = clips.find(c => c.id === movingClip.linkedClipId || c.linkedClipId === id);
+    if (linkedClip && !skipLinked && isTrackLocked(tracks, linkedClip.trackId)) {
+      log.warn('Cannot move linked clip on locked track', { id, linkedClipId: linkedClip.id });
+      return;
+    }
+    const groupClips = !skipGroup && movingClip.linkedGroupId
+      ? clips.filter(c => c.linkedGroupId === movingClip.linkedGroupId && c.id !== id)
+      : [];
+    if (groupClips.some(groupClip => isTrackLocked(tracks, groupClip.trackId))) {
+      log.warn('Cannot move linked group with clips on locked tracks', { id });
+      return;
+    }
+
+    // Validate track type if changing tracks
+    if (newTrackId && newTrackId !== movingClip.trackId) {
+      const targetTrack = tracks.find(t => t.id === newTrackId);
+      const sourceType = movingClip.source?.type;
+      if (targetTrack && sourceType) {
+        if (isVisualClipSourceType(sourceType) && targetTrack.type !== 'video') return;
+        if (sourceType === 'audio' && targetTrack.type !== 'audio') return;
+      }
+    }
+
+    const { startTime: snappedTime } = getSnappedPosition(id, newStartTime, targetTrackId);
+    const resistanceResult = getPositionWithResistance(id, snappedTime, targetTrackId, movingClip.duration, undefined, excludeClipIds);
+    let finalStartTime = resistanceResult.startTime;
+    let forcingOverlap = resistanceResult.forcingOverlap;
+    const { noFreeSpace } = resistanceResult;
+
+    // If no free space on target track (cross-track move), find alternative track or create new one
+    let actualTrackId = targetTrackId;
+    if (noFreeSpace && targetTrackId !== movingClip.trackId) {
+      const targetTrack = tracks.find(t => t.id === targetTrackId);
+      if (targetTrack) {
+        const altTracks = tracks.filter(t =>
+          t.type === targetTrack.type && t.id !== targetTrackId && t.id !== movingClip.trackId && !t.locked
+        );
+        let found = false;
+        for (const alt of altTracks) {
+          const altResult = getPositionWithResistance(id, snappedTime, alt.id, movingClip.duration, undefined, excludeClipIds);
+          if (!altResult.noFreeSpace) {
+            actualTrackId = alt.id;
+            finalStartTime = altResult.startTime;
+            forcingOverlap = altResult.forcingOverlap;
+            found = true;
+            break;
+          }
+        }
+        if (!found) {
+          // No existing track has space — create a new one
+          actualTrackId = get().addTrack(targetTrack.type);
+          finalStartTime = Math.max(0, snappedTime);
+          forcingOverlap = false;
+        }
+      }
+    }
+
+    const timeDelta = finalStartTime - movingClip.startTime;
+
+    let linkedFinalTime = linkedClip ? linkedClip.startTime + timeDelta : 0;
+    let linkedForcingOverlap = false;
+    if (linkedClip && !skipLinked) {
+      const linkedResult = getPositionWithResistance(linkedClip.id, linkedClip.startTime + timeDelta, linkedClip.trackId, linkedClip.duration, undefined, excludeClipIds);
+      linkedFinalTime = linkedResult.startTime;
+      linkedForcingOverlap = linkedResult.forcingOverlap;
+    }
+
+    set({
+      clips: clips.map(c => {
+        if (c.id === id) return { ...c, startTime: Math.max(0, finalStartTime), trackId: actualTrackId };
+        if (!skipLinked && (c.id === movingClip.linkedClipId || c.linkedClipId === id)) {
+          return { ...c, startTime: Math.max(0, linkedFinalTime) };
+        }
+        if (!skipGroup && groupClips.some(gc => gc.id === c.id)) {
+          const groupResult = getPositionWithResistance(c.id, c.startTime + timeDelta, c.trackId, c.duration);
+          return { ...c, startTime: Math.max(0, groupResult.startTime) };
+        }
+        return c;
+      }),
+    });
+
+    if (forcingOverlap && !skipTrim) trimOverlappingClips(id, finalStartTime, actualTrackId, movingClip.duration, excludeClipIds);
+    if (linkedForcingOverlap && linkedClip && !skipLinked && !skipTrim) {
+      trimOverlappingClips(linkedClip.id, linkedFinalTime, linkedClip.trackId, linkedClip.duration, excludeClipIds);
+    }
+
+    updateDuration();
+    invalidateCache();
+  },
+
+  trimClip: (id, inPoint, outPoint) => {
+    const { clips, tracks, updateDuration, invalidateCache } = get();
+    if (isClipOnLockedTrack(clips, tracks, id)) {
+      log.warn('Cannot trim clip on locked track', { id });
+      return;
+    }
+    set({
+      clips: clips.map(c => {
+        if (c.id !== id) return c;
+        return clearProcessedAudioAnalysisRefs({ ...c, inPoint, outPoint, duration: outPoint - inPoint });
+      }),
+    });
+    updateDuration();
+    invalidateCache();
+  },
+
+  splitClip: (clipId, splitTime) => {
+    const { clips, tracks, updateDuration, invalidateCache } = get();
+    const clip = clips.find(c => c.id === clipId);
+    if (!clip) return;
+    if (isClipOnLockedTrack(clips, tracks, clipId) || (clip.linkedClipId && isClipOnLockedTrack(clips, tracks, clip.linkedClipId))) {
+      log.warn('Cannot split clip on locked track', { clipId });
+      return;
+    }
+
+    const clipEnd = clip.startTime + clip.duration;
+    if (splitTime <= clip.startTime || splitTime >= clipEnd) {
+      log.warn('Cannot split at edge or outside clip');
+      return;
+    }
+
+    const firstPartDuration = splitTime - clip.startTime;
+    const secondPartDuration = clip.duration - firstPartDuration;
+    const splitInSource = clip.inPoint + firstPartDuration;
+
+    const timestamp = Date.now();
+    const randomSuffix = Math.random().toString(36).substr(2, 5);
+
+    // MIDI clips have no external source file — the note data IS the content, so
+    // a cut yields two INDEPENDENT clips (each owning its own rebased notes),
+    // not two windows onto a shared array as with media. See partitionMidiNotesAtCut.
+    if (clip.source?.type === 'midi') {
+      const { left, right } = partitionMidiNotesAtCut(
+        clip.midiData?.notes ?? [],
+        { inPoint: clip.inPoint, outPoint: clip.outPoint },
+        splitInSource,
+        (source, rebased) => ({
+          id: generateMidiNoteId(),
+          pitch: source.pitch,
+          velocity: source.velocity,
+          start: rebased.start,
+          duration: rebased.duration,
+        }),
+      );
+
+      const midiFirstClip: TimelineClip = {
+        ...clip,
+        ...deepCloneClipProps(clip),
+        id: `clip-${timestamp}-${randomSuffix}-a`,
+        duration: firstPartDuration,
+        inPoint: 0,
+        outPoint: firstPartDuration,
+        source: { type: 'midi', naturalDuration: firstPartDuration },
+        midiData: { ...(clip.midiData ?? { notes: [] }), notes: left },
+        linkedClipId: undefined,
+        transitionOut: undefined,
+        transitionIn: undefined,
+      };
+      const midiSecondClip: TimelineClip = {
+        ...clip,
+        ...deepCloneClipProps(clip),
+        id: `clip-${timestamp}-${randomSuffix}-b`,
+        startTime: splitTime,
+        duration: secondPartDuration,
+        inPoint: 0,
+        outPoint: secondPartDuration,
+        source: { type: 'midi', naturalDuration: secondPartDuration },
+        midiData: { ...(clip.midiData ?? { notes: [] }), notes: right },
+        linkedClipId: undefined,
+        transitionIn: undefined,
+        transitionOut: undefined,
+      };
+
+      const remaining = clips.filter(c => c.id !== clipId);
+      remaining.push(midiFirstClip, midiSecondClip);
+      set({ clips: remaining, selectedClipIds: new Set([midiSecondClip.id]) });
+      updateDuration();
+      invalidateCache();
+      log.debug('Split MIDI clip', {
+        clip: clip.name,
+        splitTime: splitTime.toFixed(2),
+        leftNotes: left.length,
+        rightNotes: right.length,
+      });
+      return;
+    }
+
+    // Split parts carry serializable source metadata; runtime media elements are rebuilt on demand.
+    const secondClipSource = cloneSourceForPart(clip);
+
+    const firstClip: TimelineClip = {
+      ...clip,
+      ...deepCloneClipProps(clip),
+      id: `clip-${timestamp}-${randomSuffix}-a`,
+      duration: firstPartDuration,
+      outPoint: splitInSource,
+      linkedClipId: undefined,
+      source: getSourceForFirstSplitPart(clip),
+      transitionOut: undefined,
+    };
+
+    const secondClip: TimelineClip = {
+      ...clip,
+      ...deepCloneClipProps(clip),
+      id: `clip-${timestamp}-${randomSuffix}-b`,
+      startTime: splitTime,
+      duration: secondPartDuration,
+      inPoint: splitInSource,
+      linkedClipId: undefined,
+      source: secondClipSource,
+      transitionIn: undefined,
+    };
+
+    const newClips: TimelineClip[] = clips.filter(c => c.id !== clipId && c.id !== clip.linkedClipId);
+
+    if (clip.linkedClipId) {
+      const linkedClip = clips.find(c => c.id === clip.linkedClipId);
+      if (linkedClip) {
+        const linkedSecondClipId = `clip-${timestamp}-${randomSuffix}-linked-b`;
+        const linkedSecondSource = cloneLinkedSourceForPart(linkedClip);
+
+        const linkedFirstClip: TimelineClip = {
+          ...linkedClip,
+          ...deepCloneClipProps(linkedClip),
+          id: `clip-${timestamp}-${randomSuffix}-linked-a`,
+          duration: firstPartDuration,
+          outPoint: linkedClip.inPoint + firstPartDuration,
+          linkedClipId: firstClip.id,
+          source: getSourceForFirstSplitPart(linkedClip),
+        };
+        const linkedSecondClip: TimelineClip = {
+          ...linkedClip,
+          ...deepCloneClipProps(linkedClip),
+          id: linkedSecondClipId,
+          startTime: splitTime,
+          duration: secondPartDuration,
+          inPoint: linkedClip.inPoint + firstPartDuration,
+          linkedClipId: secondClip.id,
+          source: linkedSecondSource,
+        };
+        firstClip.linkedClipId = linkedFirstClip.id;
+        secondClip.linkedClipId = linkedSecondClip.id;
+        newClips.push(linkedFirstClip, linkedSecondClip);
+      }
+    }
+
+    newClips.push(firstClip, secondClip);
+    set({ clips: newClips, selectedClipIds: new Set([secondClip.id]) });
+    updateDuration();
+    invalidateCache();
+    log.debug('Split clip', { clip: clip.name, splitTime: splitTime.toFixed(2) });
+  },
+
+  splitClipAtPlayhead: () => {
+    const { clips, playheadPosition, selectedClipIds, applyTimelineEditOperation } = get();
+    const clipsAtPlayhead = clips.filter(c =>
+      playheadPosition > c.startTime && playheadPosition < c.startTime + c.duration
+    );
+
+    if (clipsAtPlayhead.length === 0) {
+      log.warn('No clip at playhead position');
+      return;
+    }
+
+    let clipsToSplit = selectedClipIds.size > 0
+      ? clipsAtPlayhead.filter(c => selectedClipIds.has(c.id))
+      : clipsAtPlayhead;
+
+    if (clipsToSplit.length === 0) clipsToSplit = clipsAtPlayhead;
+
+    applyTimelineEditOperation({
+      id: `split-at-playhead:${playheadPosition}`,
+      type: 'split-at-time',
+      clipIds: clipsToSplit.map((clip) => clip.id),
+      time: playheadPosition,
+      includeLinked: true,
+    }, {
+      source: 'shortcut',
+      historyLabel: 'Split at playhead',
+    });
+  },
+
+  updateClip: (id, updates) => {
+    const { clips, tracks, updateDuration } = get();
+    if (isClipOnLockedTrack(clips, tracks, id)) {
+      log.warn('Cannot update clip on locked track', { id });
+      return;
+    }
+    set({ clips: clips.map(c => c.id === id ? applyClipUpdatesWithAudioAnalysisInvalidation(c, updates) : c) });
+    updateDuration();
+  },
+
+  updateClipTransform: (id, transform) => {
+    const { clips, tracks, invalidateCache } = get();
+    if (isClipOnLockedTrack(clips, tracks, id)) {
+      log.warn('Cannot update clip transform on locked track', { id });
+      return;
+    }
+    set({
+      clips: clips.map(c => {
+        if (c.id !== id) return c;
+        return {
+          ...c,
+          transform: {
+            ...c.transform,
+            ...transform,
+            position: transform.position ? { ...c.transform.position, ...transform.position } : c.transform.position,
+            scale: transform.scale ? { ...c.transform.scale, ...transform.scale } : c.transform.scale,
+            rotation: transform.rotation ? { ...c.transform.rotation, ...transform.rotation } : c.transform.rotation,
+          },
+        };
+      }),
+    });
+    invalidateCache();
+  },
+
+  toggleClipReverse: (id) => {
+    const { clips, tracks, invalidateCache } = get();
+    if (isClipOnLockedTrack(clips, tracks, id)) {
+      log.warn('Cannot reverse clip on locked track', { id });
+      return;
+    }
+    set({
+      clips: clips.map(c => {
+        if (c.id !== id) return c;
+        return {
+          ...clearProcessedAudioAnalysisRefs(c),
+          reversed: !c.reversed,
+        };
+      }),
+    });
+    invalidateCache();
+  },
+
+  // ========== WAVEFORM GENERATION ==========
+
+  cancelAudioAnalysisForClip: (clipId) => cancelAudioAnalysisForClipAction({ set, get }, clipId),
+  generateWaveformForClip: (clipId, options = {}) => generateWaveformForClipAction({ set, get }, clipId, options),
+  generateProcessedWaveformForClip: (clipId, options = {}) => generateProcessedWaveformForClipAction({ set, get }, clipId, options),
+
+  generateSpectrogramForClip: (clipId, options = {}) => generateSpectrogramForClipAction({ set, get }, clipId, options),
+  generateLoudnessForClip: (clipId, options = {}) => generateLoudnessForClipAction({ set, get }, clipId, options),
+  generateBeatOnsetForClip: (clipId, options = {}) => generateBeatOnsetForClipAction({ set, get }, clipId, options),
+  generateFrequencyPhaseForClip: (clipId, options = {}) => generateFrequencyPhaseForClipAction({ set, get }, clipId, options),
+
+  // ========== PARENTING (PICK WHIP) ==========
+
+  setClipParent: (clipId: string, parentClipId: string | null) => {
+    const { clips, tracks } = get();
+    if (isClipOnLockedTrack(clips, tracks, clipId)) {
+      log.warn('Cannot parent clip on locked track', { clipId });
+      return;
+    }
+    if (parentClipId === clipId) {
+      log.warn('Cannot parent clip to itself');
+      return;
+    }
+
+    if (parentClipId) {
+      const wouldCreateCycle = (checkId: string): boolean => {
+        const check = clips.find(c => c.id === checkId);
+        if (!check?.parentClipId) return false;
+        if (check.parentClipId === clipId) return true;
+        return wouldCreateCycle(check.parentClipId);
+      };
+      if (wouldCreateCycle(parentClipId)) {
+        log.warn('Cannot create circular parent reference');
+        return;
+      }
+    }
+
+    set({ clips: clips.map(c => c.id === clipId ? { ...c, parentClipId: parentClipId || undefined } : c) });
+    log.debug('Set clip parent', { clipId, parentClipId: parentClipId || 'none' });
+  },
+
+  getClipChildren: (clipId: string) => {
+    return get().clips.filter(c => c.parentClipId === clipId);
+  },
+
+  setClipPreservesPitch: (clipId: string, preservesPitch: boolean) => {
+    const { clips, tracks } = get();
+    if (isClipOnLockedTrack(clips, tracks, clipId)) {
+      log.warn('Cannot update clip pitch on locked track', { clipId });
+      return;
+    }
+    set({
+      clips: get().clips.map(c => {
+        if (c.id !== clipId) return c;
+        return clearProcessedAudioAnalysisRefs({ ...c, preservesPitch });
+      }),
+    });
+  },
+
+  refreshCompClipNestedData: (sourceCompositionId) => refreshCompClipNestedDataAction({ set, get }, sourceCompositionId),
+
+  toggle3D: (clipId: string) => {
+    const { clips, tracks, invalidateCache } = get();
+    const clip = clips.find(c => c.id === clipId);
+    if (!clip) return;
+    if (isClipOnLockedTrack(clips, tracks, clipId)) {
+      log.warn('Cannot toggle 3D on locked track', { clipId });
+      return;
+    }
+    if (clip.source?.type === 'gaussian-splat') {
+      return;
+    }
+
+    const nowIs3D = !clip.is3D;
+    set({
+      clips: clips.map(c => {
+        if (c.id !== clipId) return c;
+        if (nowIs3D) {
+          if (isPlaneClip(c)) {
+            const t = c.transform || DEFAULT_TRANSFORM;
+            const currentZ = t.position?.z ?? DEFAULT_TRANSFORM.position.z;
+            return {
+              ...c,
+              is3D: true,
+              transform: {
+                ...t,
+                position: {
+                  ...(t.position || DEFAULT_TRANSFORM.position),
+                  z: currentZ,
+                },
+                rotation: { ...(t.rotation || DEFAULT_TRANSFORM.rotation) },
+                scale: { ...(t.scale || DEFAULT_TRANSFORM.scale) },
+              },
+            };
+          }
+          // Turning on 3D for existing scene-native clips keeps existing values.
+          return { ...c, is3D: true };
+        }
+        // Turning off 3D — reset 3D-specific values to 0
+        const t = c.transform || DEFAULT_TRANSFORM;
+        return {
+          ...c,
+          is3D: false,
+          transform: {
+            ...t,
+            position: { ...(t.position || { x: 0, y: 0, z: 0 }), z: 0 },
+            rotation: { ...(t.rotation || { x: 0, y: 0, z: 0 }), x: 0, y: 0 },
+            scale: { x: t.scale?.x ?? 1, y: t.scale?.y ?? 1 },
+          },
+        };
+      }),
+    });
+    invalidateCache();
+  },
+});

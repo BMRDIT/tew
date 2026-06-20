@@ -1,0 +1,146 @@
+name: Native Helper Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version tag (e.g. v0.3.15)'
+        required: true
+        default: 'v0.3.15'
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            artifact: Vibrato-NativeHelper-linux-x64
+            ext: ''
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            artifact: Vibrato-NativeHelper-macos-arm64
+            ext: ''
+          - os: macos-15-intel
+            target: x86_64-apple-darwin
+            artifact: Vibrato-NativeHelper-macos-x64
+            ext: ''
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact: Vibrato-NativeHelper-windows-x64
+            ext: '.msi'
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang pkg-config libwayland-dev libxkbcommon-dev
+
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install llvm pkg-config
+          echo "LIBCLANG_PATH=$(brew --prefix llvm)/lib" >> $GITHUB_ENV
+
+      - name: Install Windows dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          dotnet tool install --global wix --version 6.0.2
+          wix extension add WixToolset.UI.wixext/6.0.2
+
+      - name: Build
+        if: runner.os != 'Windows'
+        working-directory: tools/native-helper
+        run: cargo build --release --target ${{ matrix.target }}
+
+      - name: Build Windows MSI
+        if: runner.os == 'Windows'
+        working-directory: tools/native-helper
+        shell: cmd
+        run: scripts\build-msi.bat
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        working-directory: tools/native-helper
+        run: |
+          mkdir -p release
+          cp target/${{ matrix.target }}/release/masterselects-helper release/
+          chmod +x release/masterselects-helper
+          cd release && tar czf ../${{ matrix.artifact }}.tar.gz *
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        working-directory: tools/native-helper
+        run: |
+          mkdir -p release
+          cp target/${{ matrix.target }}/release/masterselects-helper release/
+          chmod +x release/masterselects-helper
+          cd release && tar czf ../${{ matrix.artifact }}.tar.gz *
+
+      - name: Upload Unix artifact
+        if: runner.os != 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: tools/native-helper/${{ matrix.artifact }}.tar.gz
+
+      - name: Upload Windows artifact
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: tools/native-helper/target/wix/*.msi
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: Create Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: native-helper-${{ github.event.inputs.version }}
+          name: Native Helper ${{ github.event.inputs.version }}
+          body: |
+            ## Vibrato Native Helper ${{ github.event.inputs.version }}
+
+            Local runtime companion for Vibrato.
+
+            ### Included
+            - yt-dlp-powered downloads
+            - Firefox project save/open backend
+            - Local AI bridge for external agents
+
+            ### Downloads
+            - **Windows x64 (MSI)**: `Vibrato-NativeHelper-${{ github.event.inputs.version }}-windows-x64.msi`
+            - **macOS ARM (Apple Silicon)**: `Vibrato-NativeHelper-macos-arm64.tar.gz`
+            - **macOS x64 (Intel)**: `Vibrato-NativeHelper-macos-x64.tar.gz`
+            - **Linux x64**: `Vibrato-NativeHelper-linux-x64.tar.gz`
+
+            ### Notes
+            - Keep the helper running while using Vibrato
+            - Windows MSI builds bundle `yt-dlp.exe`; non-Windows archive installs use a bundled `yt-dlp` when present or a system `yt-dlp` on PATH
+            - Windows MSI is the preferred package for in-place upgrades
+            - FFmpeg is not bundled with the helper packages
+          files: |
+            artifacts/**/*.tar.gz
+            artifacts/**/*.msi
+          overwrite_files: true
+          draft: false
+          prerelease: false

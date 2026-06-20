@@ -1,0 +1,540 @@
+# AI Integration
+
+[← Back to Index](./README.md)
+
+GPT-powered editing with 86 exported model tools across 16 exported definition groups, OpenAI/Cloud or local Lemonade chat providers, multi-provider AI video/image/audio generation, transcription, multicam EDL generation, browser-local SAM 2 segmentation, and native-helper MatAnyone2 matting.
+
+---
+
+## Table of Contents
+
+- [AI Chat Panel](#ai-chat-panel)
+- [Chat Providers](#chat-providers)
+- [Lemonade Local Setup](#lemonade-local-setup)
+- [Media Generator Tray](#media-generator-tray)
+- [AI Segmentation and MatAnyone2](#ai-segmentation-and-matanyone2)
+- [AI Editor Tools](#ai-editor-tools)
+- [AI Visual Feedback System](#ai-visual-feedback-system)
+- [AI Bridge Architecture](#ai-bridge-architecture)
+- [Hosted Chat Logging](#hosted-chat-logging)
+- [Transcription](#transcription)
+- [Multicam EDL](#multicam-edl)
+- [Configuration](#configuration)
+
+---
+
+## AI Chat Panel
+
+### Location
+- Default tab in dock panels
+- View menu -> AI Chat
+
+### Features
+- Interactive chat interface
+- Compact provider and model menus for OpenAI/Cloud or Lemonade Local
+- Conversation history
+- Clear chat button
+- Auto-scrolling
+- Tool execution indicators
+
+### Chat Providers
+
+| Provider | Runtime | Configuration |
+|---|---|---|
+| `OpenAI / Cloud` | Vibrato hosted chat when available, otherwise a user-supplied OpenAI API key | Preferences -> API Keys for BYO OpenAI key |
+| `Lemonade Local` | OpenAI-compatible Lemonade Server running on the user's machine | Preferences -> General -> AI Features |
+
+Lemonade defaults to `http://localhost:13305/api/v1` and sends chat completions to `/chat/completions`. The endpoint and model are stored in local settings, and the settings panel can check `/models` to verify the server and discover locally available models. Lemonade endpoints are restricted to loopback hosts (`localhost`, `127.0.0.1`, or `::1`) so timeline context and tool results are not sent to a remote URL by mistake.
+
+The Lemonade integration is scoped to AI Chat. Transcription providers remain `local`, `openai`, `assemblyai`, and `deepgram`.
+
+### Lemonade Local Setup
+
+1. Install and start Lemonade Server locally.
+2. Download a supported local chat model in Lemonade, for example `gemma4-it-e2b-FLM`.
+3. Open Preferences -> General -> AI Features.
+4. Set Chat Provider to `Lemonade Local`.
+5. Keep the default endpoint `http://localhost:13305/api/v1` unless Lemonade is running on another loopback address.
+6. Click `Check` to verify `/models` and populate the model menu with installed Lemonade models.
+7. Open AI Chat and use the Lemonade model button in the panel header.
+
+Manually imported Lemonade models may be exposed with a `user.` prefix, for example `user.gemma4-it-e2b-FLM`. The app treats `/models` as authoritative and uses the first available Lemonade model when the saved preset name is not present.
+
+Lemonade is a provider, not an editor bridge. It can return OpenAI-compatible tool-call suggestions, but Vibrato still applies the chat approval mode and routes execution through the shared AI tool dispatcher.
+
+Because local FLM models have a smaller practical prompt budget than hosted models, Lemonade editor mode sends a compact high-use tool set instead of the full 86-tool catalog. The full exported catalog remains available to OpenAI/Cloud and to the local/native bridge.
+
+Lemonade chat responses use the OpenAI-compatible SSE streaming endpoint, so text appears incrementally in the chat panel while the local model is generating. Tool calls are collected from the streamed deltas and executed after the assistant response finishes. To stay within the 4096-token context used by current FLM models, Lemonade uses a shorter editor system prompt, compact tool results, and a lower completion-token limit than hosted models. If a local model still stalls after a tool result, Vibrato times out the follow-up request and shows a deterministic tool-result summary instead of leaving the chat empty.
+
+In Lemonade editor mode, each new user request is sent as a fresh tool-capable turn with the current timeline summary rather than replaying prior raw tool-call messages. This keeps small local FLM models from getting stuck on stale tool-call history while still allowing every new prompt to produce fresh tool calls.
+
+The AI Chat header includes a `Prompt` button for provider-specific system prompt overrides. Prompts can be saved into the current project folder under `Prompts/*.prompt.json`, reloaded from the saved prompt list, reset to the built-in prompt, imported from a text/Markdown file, and exported as a `.txt` file. The active override is still mirrored in app settings so the chat can use it immediately.
+
+### Available Models
+
+OpenAI / Cloud:
+
+```
+GPT-5.2, GPT-5.2 Pro
+GPT-5.1, GPT-5.1 Codex, GPT-5.1 Codex Mini
+GPT-5, GPT-5 Mini, GPT-5 Nano
+GPT-4.1, GPT-4.1 Mini, GPT-4.1 Nano
+GPT-4o, GPT-4o Mini
+o3, o4-mini, o3-pro (reasoning)
+```
+
+Default model: `gpt-5.1`
+
+Lemonade Local presets:
+
+```
+gemma4-it-e2b-FLM
+gemma3-1b-FLM
+qwen3-0.6b-FLM
+qwen3-4b-FLM
+llama3.2-1b-FLM
+```
+
+Default Lemonade model: `gemma4-it-e2b-FLM`
+
+### Editor Mode
+When enabled:
+- Includes timeline context in prompts
+- Uses the exported AI tool catalog from `src/services/aiTools/definitions`
+- The chat UI applies its own approval gate before calling mutating or sensitive tools
+- AI can manipulate timeline directly
+
+The current model-exposed surface is 86 exported tool definitions across 16 exported definition groups. `openComposition` and `searchVideos` are both mapped through the shared handler registry. There is also a `gaussian.ts` definition file, but it is not part of the exported `AI_TOOLS` array yet, so those tools are not currently exposed to the chat model.
+
+In development, the same shared tool surface is also exposed in the browser console:
+
+```javascript
+window.aiTools.execute('splitClip', { clipId, time: 12.5 })
+window.aiTools.list()
+window.aiTools.status()
+```
+
+That console surface is dev-only. The Vite dev bridge and the Native Helper HTTP bridge both route into the same dispatcher, so chat, browser-console use, and external local agents all execute against the same shared tool registry.
+
+---
+
+## Media Generator Tray
+
+### Location
+- Bottom-right **Generate** tray inside the Media Panel
+- Board view toolbar -> Generate
+
+The old dock-level AI Generative tab is deprecated and removed from default and saved layouts. Generation is now launched from Media so generated results land directly beside imported assets.
+
+### FlashBoard Prompt Mode
+- Compact prompt composer for video, image, and audio generation
+- Active IN / OUT / REF assignments appear as removable media cards around the prompt box; image-to-video cards expose inline `IN`, `REF`, and `OUT` role controls
+- Compact setting buttons such as model, aspect ratio, duration, image size, and mode open as inline submenus: the standard control row slides out, submenu pills stagger in, and the default row returns after selection
+- Reference cards use pointer-proximity magnification in the compact Media tray, with previews scaling visually outside the tray without changing the prompt box height; crowded trays switch the reference cards into a vertical scroll strip
+- Media Panel image, video, and audio files can be referenced by right-clicking them or dragging them onto the expanded prompt composer
+- Nano Banana 2 accepts up to 14 ordered reference images through Kie.ai or EvoLink; Kie.ai and Cloud Seedance 2.0 / Fast accept multimodal image/video/audio references and send audio references as `reference_audio_urls` for lip-sync / performance timing; the composer labels generic references as `REF 1`, `REF 2`, ... so prompts can refer to them explicitly
+- Seedance 2.0 standard and Fast cannot combine strict `first_frame_url` / `last_frame_url` with multimodal references in the same Kie.ai request, so IN / OUT cards are converted to image references when REF media is present. In multimodal reference mode, the adapter sends `generate_audio: false`; audio references are passed separately as input drivers through `reference_audio_urls`, and the composer hides the `Sound` toggle while REF media is attached. Audio-only Seedance references are blocked locally because Seedance requires audio references to be paired with at least one image or video anchor.
+- The wand button in the composer refines the current prompt with GPT-5.5 through the hosted Cloudflare `/api/ai/chat` route by default. In non-production development it can still use a local OpenAI key when that key is explicitly marked as default. Seedance targets use model-specific guidance for concise cinematic motion, REF media continuity, multimodal constraints, and audio-driven speech/timing prompts.
+- The collapsed Media tray shows separate `Chat` and `Generate` launch buttons. `Chat` opens a compact chat prompt window with OpenAI/Cloud model selection, OpenAI reasoning effort for GPT-5.x models, a visible per-round credit estimate, and a temperature slider when the selected model accepts temperature. Non-production development can still expose Anthropic and Lemonade for local testing.
+- Compact chat requests include the Media-chat system prompt, current timeline summary, and callable AI tools. Tool calls route through the shared `executeAIToolCalls(..., 'chat')` dispatcher; actions that require confirmation are denied in the compact flow and reported back to the model unless the approval mode allows them automatically.
+- Queued and running generations appear as Media Panel preview cards with output type, status, elapsed timer, prompt, metadata, and progress when the provider reports it
+- The tray reuses the FlashBoard queue/import runtime without showing the full node canvas
+
+### Current Backends
+
+The current generator stack is no longer best described as "PiAPI as one unified gateway". The active UI routes are:
+
+| Backend | Where it is used | Notes |
+|---------|------------------|-------|
+| `Kie.ai` | FlashBoard development/BYO flows | Current provider list comes from `getKieAiProviders()`; user-supplied keys are development-only when explicitly unlocked and marked as default |
+| `EvoLink` | FlashBoard image generation | User-supplied key must be unlocked and marked as default; Nano Banana 2 uses EvoLink's async `gemini-3.1-flash-image-preview` task flow with up to 14 reference images |
+| `Vibrato Cloud` | FlashBoard production and hosted development | Hosted credits/account flow; production uses Cloudflare secrets only. FlashBoard uses hosted Kling/Seedance/Nano Banana through `/api/ai/video`, hosted ElevenLabs speech through `/api/ai/audio`, hosted Suno music through `/api/ai/audio`, and hosted OpenAI chat/refinement through `/api/ai/chat` |
+| `ElevenLabs` | FlashBoard audio generation in development/BYO flows | User-supplied keys are development-only when explicitly unlocked and marked as default; production text-to-speech uses the Cloudflare `ELEVENLABS_API_KEY` secret |
+| `Suno` | FlashBoard music generation | Production uses Kie.ai's Suno API through the Cloudflare `KIEAI_API_KEY` secret and charges hosted credits; development can still use BYO Kie.ai only when enabled as default |
+| `OpenAI` | FlashBoard prompt refinement and compact chat | Production uses the Cloudflare `OPENAI_API_KEY` secret and charges hosted credits per model round; development can still use BYO OpenAI when explicitly marked as default |
+| `Anthropic` | FlashBoard compact chat in development/BYO flows | User-supplied Anthropic key must be unlocked and marked as default; used only for prompt discussion, not media generation |
+| `Lemonade` | FlashBoard compact chat | Local loopback Lemonade Server; model list is discovered from `/models` when the chat controls are opened |
+| `PiAPI` | Legacy compatibility and some catalog/pricing metadata | Still present in older history/key migration paths and FlashBoard pricing/catalog helpers, but not the primary runtime path the current panel describes |
+
+The practical rule for the current branch is:
+- Production is Cloudflare-secret-only for hosted AI. User-entered provider keys are hidden from production generation/chat paths.
+- The Media generator tray is Cloud-first. In development, BYO providers are hidden until the API-key settings section is unlocked and the matching key is marked as default.
+- Cloud media pricing is shown in the Account dialog's price view only as Vibrato Cloud credits. Hosted Kie.ai media uses a `6x` vendor-credit conversion for margin after VAT, Stripe, and FX; BYO API-key pricing is intentionally not shown in that Cloud price list.
+- Hosted compact chat charges by model round. If a tool call requires another hosted model follow-up, that follow-up request is charged separately; local tool execution itself is not a separate hosted charge unless the tool calls another hosted media route.
+- Image generation providers implement the shared FlashBoard image-provider adapter, so adding another async image service is a catalog entry plus a provider adapter instead of another hardcoded job-service branch.
+- ElevenLabs-only access opens the composer on the audio text-to-speech target.
+- Service/provider labels in the tray reflect that active backend instead of a permanent PiAPI abstraction layer.
+- BYO ElevenLabs keys are stored through the same encrypted local API-key path as the other provider keys and are not persisted in Zustand localStorage. Hosted ElevenLabs uses the Cloudflare `ELEVENLABS_API_KEY` secret; hosted Suno uses the Cloudflare `KIEAI_API_KEY` secret. Both charge logged-in users by hosted credits.
+
+### Timeline Integration
+- FlashBoard generated media imports under `AI Gen / Video`, `AI Gen / Images`, or `AI Gen / Audio`
+- Video/image clips are placed on video tracks; generated ElevenLabs speech and Suno music behave like normal imported audio and route to an audio track
+
+---
+
+## AI Segmentation and MatAnyone2
+
+> **Status:** Work in progress
+
+The panel combines two different mask sources:
+- **SAM 2** runs locally in the browser for interactive segmentation and frame propagation
+- **Paint** is a browser-only fallback that does not require a model download
+- **MatAnyone2** is a separate native-helper-backed video matting step that consumes either mask source and produces the alpha matte output
+
+SAM 2 inference runs locally in the browser using ONNX Runtime with WebGPU acceleration. No API keys or cloud services are involved.
+
+### Location
+- Tab in dock panels alongside AI Chat and Scene Description
+- View menu -> AI Segment
+
+### One-Time Model Download
+On first use, the panel prompts for a one-time model download:
+- **Model:** SAM 2 Hiera Small (fp16 encoder + ONNX decoder)
+- **Total size:** about 103 MB
+- **Storage:** Cached in the browser's Origin Private File System (OPFS)
+- **Progress:** Download progress bar shown in the panel
+- After download, the model auto-loads into ONNX sessions
+
+### Model Lifecycle
+
+| Status | Description |
+|--------|-------------|
+| Not Downloaded | Panel shows download prompt |
+| Downloading | Progress bar with percentage |
+| Downloaded | Cached in OPFS, auto-loading |
+| Loading | Creating ONNX inference sessions |
+| Ready | Green status dot, ready for segmentation |
+| Error | Red status dot with error message and retry button |
+
+### Point-Based Segmentation
+Once SAM 2 is ready and a clip is selected:
+
+1. Activate segmentation mode
+2. Left-click to place foreground points
+3. Right-click to place background points
+4. Each point triggers an immediate decode pass
+5. Points are listed in the panel and can be removed individually
+
+The Auto-Detect button places a center point and runs a full encode + decode cycle for a quick initial mask.
+
+### Paint Mode
+Paint mode is the simpler browser-local alternative:
+- Works without SAM 2 or a model download
+- Uses a dedicated canvas overlay on top of the preview
+- Supports brush size and eraser mode
+- Produces the mask blob that MatAnyone2 consumes in step 2
+
+### Preview Overlay
+When SAM 2 is active, the preview overlay shows:
+- A semi-transparent blue mask visualization
+- Green foreground and red background points
+- A processing indicator while inference runs
+- A crosshair cursor for point placement
+
+### Display Settings
+
+| Setting | Range | Description |
+|---------|-------|-------------|
+| Opacity | 0-100% | Transparency of the mask overlay |
+| Feather | 0-50px | Edge softness of the mask |
+| Invert Mask | On/Off | Swap foreground and background regions |
+
+### Video Propagation
+After creating a mask on the current frame, SAM 2 can propagate it forward:
+- Forward propagates the mask up to 150 frames
+- Progress bar and percentage are shown during propagation
+- Stop cancels propagation at any time
+- Each propagated frame is RLE-compressed and stored efficiently in memory
+
+### MatAnyone2 Stage
+MatAnyone2 is the second step in the workflow:
+- Requires the Native Helper to be connected
+- Uses either the painted mask or the SAM 2 live mask
+- Renders only the selected source clip segment when the timeline clip is trimmed
+- Writes the job mask and native-helper output into a project-local `MatAnyone2/` folder
+- Imports completed foreground and alpha outputs into Media Pool `AI Gen / Matting`
+- Copies imported outputs into project `Raw/MatAnyone2/...` so generated mattes survive reloads and project moves
+- Places the foreground result on a new video track aligned to the source clip when using `Import to Timeline`
+- Exposes progress, job state, and hard cancellation; cancel stops the MatAnyone2 sidecar process tree and returns the stage to installed/not-running
+- Shows a helper-unavailable state when the Native Helper is not connected
+
+### Workflow
+```
+1. Open AI Segment panel
+2. Choose Paint or SAM2 as the mask source
+3. Download SAM 2 only if you want the browser segmentation path
+4. Select a video clip in the timeline
+5. Create or refine the mask
+6. Start MatAnyone2 through the Native Helper
+7. Import or inspect the generated matte result
+8. Clear All to reset and start over
+```
+
+---
+
+## AI Editor Tools
+
+### 86 Tools across 16 Exported Definition Groups
+
+> **Note:** The 86-tool count is the model-exposed `AI_TOOLS` catalog. Bridge-only diagnostics can exist as handler/policy entries without being exposed to the chat model. Gaussian Splat tool definitions also exist in `src/services/aiTools/definitions/gaussian.ts`, but that file is not currently exported through `AI_TOOLS`.
+
+The exported tool groups are:
+- Timeline state and selection
+- Clip editing
+- Track tools
+- Visual capture and preview
+- Analysis and transcript
+- Media panel and local files
+- Batch operations
+- YouTube and downloads
+- Transform
+- Effects
+- Keyframes
+- Playback
+- Transitions
+- Masks
+- Stats and debug
+- Node Workspace
+
+The chat and bridge code call the shared dispatcher, so the same registry is used in-chat, through the Vite dev bridge, and through the Native Helper bridge. Approval behavior is enforced in the chat UI before execution, while the dispatcher policy is the actual execution gate.
+
+### Local File And Batch Workflows
+
+- `executeBatch` groups multiple actions under one undo point and shares a single visual stagger budget.
+- Several clip tools default `withLinked: true`, so linked audio/video companions move, split, or delete together unless the caller opts out.
+- `addMaskPathKeyframe` stores full `mask.{maskId}.path` snapshots, preserving vertex IDs so individual mask vertices can animate between keyframed shapes.
+- Local filesystem tools such as `importLocalFiles` and `listLocalDirectory` run through the dev bridge in development or the Native Helper in production, and they still respect the file-access policy/allowed-root checks.
+
+---
+
+## AI Visual Feedback System
+
+When the AI executes tools, the UI gives feedback so the user can see what is happening.
+
+### Components
+
+| File | Purpose |
+|------|---------|
+| `aiFeedback.ts` | Panel/tab switching, preview flashes, timeline marker animations |
+| `executionState.ts` | Tracks whether an AI operation is active and manages stagger budget |
+| `aiActionFeedbackSlice.ts` | Reactive state used by the UI for AI action feedback |
+
+### Stagger Budget System
+
+- A total budget is allocated per AI operation
+- Visual delays share that budget so bulk actions feel deliberate
+- Once the budget is exhausted, the remaining steps execute instantly
+
+### Feedback Actions
+
+| Action | Visual Effect |
+|--------|--------------|
+| `activateDockPanel()` | Switches to and focuses a dock tab |
+| `openPropertiesTab()` | Opens a specific Properties tab |
+| `selectClipAndOpenTab()` | Selects a clip and opens the relevant tab |
+| `flashPreviewCanvas()` | Brief overlay flash on the preview |
+| `animateMarker()` | Triggers a timeline marker animation |
+| `animateKeyframe()` | Triggers a keyframe animation |
+
+All feedback functions are guarded by `isAIExecutionActive()` so they only trigger during active AI tool execution.
+
+Guided replay also renders semantic surface gestures. Custom mask creation and `addMaskPathKeyframe` resolve normalized vertices against the Preview panel, draw the path overlay, and animate the guided cursor through each vertex with click pulses before executing the semantic tool. Timeline edit tool calls can now be adapted into `TimelineEditOperation` replay descriptors, so compound split tools like `splitClipEvenly` derive their cursor path from the live clip timing and visit each generated cut point before the semantic tool executes. Media placement tool calls use the same pattern: `addClipSegment` animates a Media item into the Timeline with the real drop preview, while `importLocalFiles({ addToTimeline: true })` and `downloadAndImportVideo` move the guided cursor from Media/Downloads to the target Timeline time.
+
+---
+
+## AI Bridge Architecture
+
+External AI agents can execute AI tools through local HTTP. Two bridge modes exist depending on the environment.
+
+### Development (HMR Bridge)
+
+In development, the Vite dev server proxies tool calls through HMR:
+
+```
+POST /api/ai-tools -> Vite server -> HMR WebSocket -> browser -> executeAITool() -> HMR -> HTTP response
+```
+
+- Implemented in `src/services/aiTools/bridge.ts`
+- Uses `executeAITool(..., 'devBridge')` so the caller context is explicit
+- Sends presence heartbeats and tab-targeting metadata through HMR
+- Supports `_list` and `_status` meta-commands alongside tool execution
+- Shares the dev bridge auth token and only accepts loopback browser origins
+- `GET /api/ai-tools` reports bridge/tab status without auth; `GET /api/ai-tools/auth-check` validates the bearer token without dispatching a browser tool
+- Dev-only browser helpers expose the same surface as `window.aiTools.execute()`, `window.aiTools.list()`, and `window.aiTools.status()`
+
+### Production (Native Helper Bridge)
+
+In production builds, the Rust native helper proxies HTTP to the app via WebSocket:
+
+```
+POST http://127.0.0.1:9877/api/ai-tools -> Native Helper -> WebSocket (9876) -> browser -> executeAITool()
+```
+
+- Native helper listens on HTTP port `9877` and WebSocket port `9876`
+- The helper generates a random auth token at startup and validates it on both HTTP and WebSocket paths
+- `GET /api/ai-tools` is status-only and does not require auth
+- `POST /api/ai-tools` and `/ai-tools` require the bearer token
+- `GET /startup-token` is localhost-only and lets the browser discover the current helper token
+- Both modes converge at `executeToolInternal()` in `src/services/aiTools/handlers/index.ts`
+
+---
+
+## Hosted Chat Logging
+
+Hosted `/api/ai/chat` requests are logged best-effort into the D1 `chat_logs` table:
+
+- Successful and failed chat completions are both recorded
+- Stored fields include model, request/response payloads, tool calls, token counts, credit cost, duration, and error state
+- Logging is non-blocking; failures to write logs do not fail the chat response
+
+Authenticated users can inspect that history through:
+
+- `GET /api/ai/chat-history`
+- `GET /api/ai/chat-history?id=<log-id>`
+
+---
+
+## Transcription
+
+### 4 Providers
+
+#### Local Whisper (Browser)
+- Uses `@huggingface/transformers`
+- Model selection is language-dependent
+- No API key needed
+- Dynamically imported on first use
+
+#### OpenAI Whisper API
+```
+Endpoint: /v1/audio/transcriptions
+Model: whisper-1
+Format: verbose_json
+Granularity: word
+```
+
+#### AssemblyAI
+```
+Upload: /v2/upload
+Transcribe: /v2/transcript
+Features: Speaker diarization
+Polling: 2-minute timeout
+```
+
+#### Deepgram
+```
+Endpoint: /v1/listen
+Model: nova-2
+Features: Punctuation, speaker diarization
+```
+
+---
+
+## Multicam EDL
+
+### Claude API Integration
+```typescript
+// Endpoint
+https://api.anthropic.com/v1/messages
+
+// Model
+claude-sonnet-4-20250514
+
+// Max tokens
+4096
+```
+
+### Edit Style Presets
+| Style | Description |
+|-------|-------------|
+| `podcast` | Cut to speaker, reaction shots, 3s min |
+| `interview` | Show speaker, cut for questions, 2s min |
+| `music` | Beat-driven, fast pacing, 1-2s min |
+| `documentary` | Long cuts, B-roll, wide establishing |
+| `custom` | User-provided instructions |
+
+### Multicam Panel
+A dedicated `MultiCamPanel` component provides the workflow UI:
+- Add cameras from the media panel
+- Set a master camera for audio reference
+- Audio-based sync between cameras
+- CV analysis per camera
+- Transcript generation via local Whisper
+- EDL generation via Claude API
+- Apply EDL directly to the timeline
+
+---
+
+## Configuration
+
+### API Keys
+Settings dialog -> API Keys:
+- OpenAI API key
+- Anthropic API key
+- Kie.ai API key
+- PiAPI key (legacy compatibility)
+- Kling access and secret keys (legacy compatibility)
+- AssemblyAI key
+- Deepgram key
+- YouTube Data API v3 key
+
+Multicam panel -> Settings:
+- Claude API key for multicam EDL generation
+
+Hosted cloud access for chat/video does not use a user-entered API key in the desktop settings panel. It comes from the signed-in hosted account and credit balance.
+
+### No API Key Required
+- SAM 2 AI Segmentation runs entirely in the browser
+- Local Whisper transcription runs in-browser
+
+### Storage
+API keys are stored encrypted in IndexedDB via Web Crypto API. SAM 2 model files are stored in OPFS. MatAnyone2 runtime state and its model/files live in the Native Helper and the local file system.
+
+### Security Considerations
+- Encryption at rest protects against casual inspection, not same-origin scripts or browser extensions
+- The `.keys.enc` export/import path remains disabled
+- Log output is redacted before buffering and before being exposed via the AI tool bridge
+- Development AI bridge calls are loopback-only and tokened; the Native Helper bridge uses its own startup token
+- Lemonade chat calls are treated as local-only provider calls and are restricted to loopback endpoints. The static Lemonade bearer header is compatibility metadata, not a Vibrato auth boundary.
+
+See [Security](./Security.md) for the full security model.
+
+---
+
+## Usage Examples
+
+### Effective Prompts
+```
+"Move the selected clip to track 2"
+"Trim the clip to just the talking parts"
+"Remove all segments where motion > 0.7"
+"Create a rough cut keeping only focused shots"
+"Split at all the 'um' and 'uh' moments"
+"Add a cross dissolve transition between all clips"
+"Set opacity to 50% on the selected clip"
+```
+
+### Iterative Editing
+1. Make AI edit
+2. Preview result
+3. Undo if needed
+4. Refine prompt
+5. Repeat
+
+---
+
+## Related Features
+
+- [Timeline](./Timeline.md) - Editing interface
+- [Audio](./Audio.md) - Multicam sync
+- [Media Panel](./Media-Panel.md) - Organization
+- [Keyboard Shortcuts](./Keyboard-Shortcuts.md)
+
+---
+
+## Tests
+
+Tool definition integrity is covered by the unit tests in `tests/unit/aiToolDefinitions.test.ts`.
+
+---
+
+*Source: `src/main.tsx`, `src/components/panels/AIChatPanel.tsx`, `src/components/panels/media/MediaAIGenerativeTray.tsx`, `src/components/panels/flashboard/FlashBoardComposer.tsx`, `src/components/panels/SAM2Panel.tsx`, `src/components/panels/MultiCamPanel.tsx`, `src/components/panels/SceneDescriptionPanel.tsx`, `src/components/preview/SAM2Overlay.tsx`, `src/services/sam2/SAM2Service.ts`, `src/services/sam2/SAM2ModelManager.ts`, `src/services/sam2/sam2Worker.ts`, `src/stores/sam2Store.ts`, `src/services/aiTools/`, `src/services/aiTools/aiFeedback.ts`, `src/services/aiTools/executionState.ts`, `src/services/aiTools/bridge.ts`, `src/services/sceneDescriber.ts`, `src/services/claudeService.ts`, `src/services/kieAiService.ts`, `src/services/cloudAiService.ts`, `src/services/flashboard/`, `src/stores/multicamStore.ts`, `src/services/multicamAnalyzer.ts`, `functions/api/ai/chat.ts`, `functions/api/ai/chat-history.ts`, `functions/lib/chatLog.ts`*

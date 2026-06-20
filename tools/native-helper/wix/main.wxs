@@ -1,0 +1,77 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+    <Package Name="Vibrato Helper" UpgradeCode="B8F3C4A1-2D7E-4F9B-A6C8-1E5D9F0B3A72" Manufacturer="Vibrato" Language="1033" Codepage="1252" Version="$(var.Version)" InstallerVersion="450" Scope="perUser">
+
+        <SummaryInformation Keywords="Installer" Description="Vibrato Native Helper" Manufacturer="Vibrato" />
+
+        <MajorUpgrade Schedule="afterInstallInitialize" DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+
+        <MediaTemplate EmbedCab="yes" />
+
+        <Feature Id="MainApp" Title="Vibrato Helper" Description="Core application" Level="1" Display="expand" AllowAbsent="no">
+            <ComponentRef Id="MainExecutable" />
+            <ComponentRef Id="BundledYtDlp" />
+
+            <Feature Id="ShortcutsFeature" Title="Shortcuts" Description="Start Menu and Desktop shortcuts" Level="1">
+                <ComponentRef Id="StartMenuShortcut" />
+                <ComponentRef Id="DesktopShortcut" />
+            </Feature>
+        </Feature>
+
+        <ui:WixUI Id="WixUI_FeatureTree" />
+        <WixVariable Id="WixUILicenseRtf" Value="wix\License.rtf" />
+
+        <Property Id="ARPHELPLINK" Value="https://vibrato.dev" />
+
+        <!-- Launch after install checkbox (default: checked) -->
+        <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Launch Vibrato Helper" />
+        <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+
+        <CustomAction Id="LaunchApplication"
+            ExeCommand=""
+            FileRef="vibrato_helper_exe"
+            Impersonate="yes"
+            Return="asyncNoWait" />
+
+        <InstallExecuteSequence>
+            <Custom Action="LaunchApplication" After="InstallFinalize" Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1" />
+        </InstallExecuteSequence>
+
+    </Package>
+
+    <Fragment>
+            <StandardDirectory Id="LocalAppDataFolder">
+                <Directory Id="INSTALLDIR" Name="Vibrato Helper" />
+            </StandardDirectory>
+            <StandardDirectory Id="ProgramMenuFolder">
+                <Directory Id="ApplicationProgramsFolder" Name="Vibrato Helper" />
+            </StandardDirectory>
+            <StandardDirectory Id="DesktopFolder" />
+        </Fragment>
+
+    <Fragment>
+        <Component Id="MainExecutable" Directory="INSTALLDIR" Guid="A1B2C3D4-1111-4000-8000-000000000001">
+            <File Id="vibrato_helper_exe" Name="vibrato-helper.exe" Source="target\release\vibrato-helper.exe" />
+            <RegistryValue Root="HKCU" Key="Software\Vibrato\Helper" Name="ExePath" Type="string" Value="[INSTALLDIR]vibrato-helper.exe" KeyPath="yes" />
+            <RemoveFolder Id="CleanInstallDir" Directory="INSTALLDIR" On="uninstall" />
+        </Component>
+
+        <Component Id="BundledYtDlp" Directory="INSTALLDIR" Guid="A1B2C3D4-6666-4000-8000-000000000001">
+            <File Id="yt_dlp_exe" Name="yt-dlp.exe" Source="target\release\yt-dlp.exe" KeyPath="yes" />
+        </Component>
+    </Fragment>
+
+    <Fragment>
+        <Component Id="StartMenuShortcut" Directory="ApplicationProgramsFolder" Guid="A1B2C3D4-4444-4000-8000-000000000001">
+            <Shortcut Id="StartMenuLink" Name="Vibrato Helper" Description="Video codec acceleration for Vibrato" Target="[INSTALLDIR]vibrato-helper.exe" WorkingDirectory="INSTALLDIR" />
+            <RemoveFolder Id="CleanShortcutFolder" Directory="ApplicationProgramsFolder" On="uninstall" />
+            <RegistryValue Root="HKCU" Key="Software\Vibrato\Helper" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+
+        <Component Id="DesktopShortcut" Directory="DesktopFolder" Guid="A1B2C3D4-5555-4000-8000-000000000001">
+            <Shortcut Id="DesktopLink" Name="Vibrato Helper" Description="Video codec acceleration for Vibrato" Target="[INSTALLDIR]vibrato-helper.exe" WorkingDirectory="INSTALLDIR" />
+            <RegistryValue Root="HKCU" Key="Software\Vibrato\Helper" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+        </Component>
+    </Fragment>
+
+</Wix>

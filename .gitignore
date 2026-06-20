@@ -1,0 +1,135 @@
+# Dependencies
+node_modules
+
+# Build output
+dist
+dist-ssr
+*.tsbuildinfo
+.cache
+
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# Environment
+.env
+.dev.vars
+.env.local
+.env.*.local
+*.local
+
+# Testing
+coverage
+*.lcov
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+*.swp
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Temporary files
+tmp
+temp
+*.tmp
+tmp_*.png
+
+# FFmpeg WASM build outputs (build artifacts, not the final WASM)
+ffmpeg-wasm-build/build/
+ffmpeg-wasm-build/dist/
+ffmpeg-wasm-build/build.log
+
+# Terminal state (Claude Code)
+.terminal_*
+
+# Test videos (large files - keep out of git)
+public/test-videos/
+fixtures/stress-test-media/media/
+fixtures/stress-test-media/frames/
+fixtures/stress-test-media/reports/
+fixtures/stress-test-media/*.local.json
+fixtures/timeline-canvas-reports/
+
+# Rust build artifacts
+tools/helpers/*/target/
+tools/native-helper/target/
+helpers/*/target/
+masterselects-helper/
+
+# Native helper - bundled FFmpeg binaries (too large for git)
+tools/native-helper/ffmpeg/
+
+# Browser automation logs
+.browser-logs.json
+.wrangler/
+.codex-usage/
+
+# AI Bridge session token (generated per dev session)
+.ai-bridge-token
+
+# Native helper release/package artifacts
+tools/native-helper/MasterSelects-NativeHelper-v*-windows-x64.msi
+tools/native-helper/MasterSelects-NativeHelper-v*-windows-x64.wixpdb
+tools/native-helper/icon.ico
+
+# Project folders (user media)
+Wonder/
+_fremd/
+
+# Python virtual environments
+**/venv/
+
+# Windows artifacts
+nul
+.gstack/
+
+# Source SoundFonts for the GM converter (#193 2b). Large (~150MB), never committed.
+# Generate with scripts/build-gm-instruments.mjs; the working copy lives in soundfonts/.
+*.sf2
+*.sf3
+soundfonts/
+
+# Generated GM instrument assets (#193 2b). Large; produced from the .sf2 by the
+# converter. The FULL set is kept local (full-quality) / served from a CDN later —
+# NOT committed. The picker degrades gracefully when an asset is absent.
+public/instruments/gm/**/*.json
+
+# ...EXCEPT the committed "lite" set (#193): the curated 21 instruments at 22.05kHz
+# built by `node scripts/build-gm-instruments.mjs --profile lite`, so clones/deploys
+# have sound with no hosting. Keep this list in sync with LITE_PROGRAMS in the script.
+!public/instruments/gm/0000.json
+!public/instruments/gm/0004.json
+!public/instruments/gm/0011.json
+!public/instruments/gm/0012.json
+!public/instruments/gm/0016.json
+!public/instruments/gm/0019.json
+!public/instruments/gm/0025.json
+!public/instruments/gm/0027.json
+!public/instruments/gm/0032.json
+!public/instruments/gm/0033.json
+!public/instruments/gm/0038.json
+!public/instruments/gm/0040.json
+!public/instruments/gm/0048.json
+!public/instruments/gm/0052.json
+!public/instruments/gm/0056.json
+!public/instruments/gm/0060.json
+!public/instruments/gm/0065.json
+!public/instruments/gm/0073.json
+!public/instruments/gm/0081.json
+!public/instruments/gm/0089.json
+!public/instruments/gm/drums/0000.json

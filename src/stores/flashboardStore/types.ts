@@ -1,0 +1,186 @@
+export interface FlashBoardStoreState {
+  activeGenerationRecords: FlashBoardActiveGenerationRecord[];
+  selectedActiveGenerationRecordIds: string[];
+  composer: FlashBoardComposerState;
+  hoveredComposerReference: FlashBoardHoveredComposerReference | null;
+}
+
+export const FLASHBOARD_STORE_STATE_KEYS = [
+  'activeGenerationRecords',
+  'selectedActiveGenerationRecordIds',
+  'composer',
+  'hoveredComposerReference',
+] as const satisfies readonly (keyof FlashBoardStoreState)[];
+
+export type FlashBoardStoreStateKey = typeof FLASHBOARD_STORE_STATE_KEYS[number];
+
+export const FLASHBOARD_ACTIVE_GENERATION_STATE_KEYS = [
+  'activeGenerationRecords',
+  'selectedActiveGenerationRecordIds',
+  'composer',
+  'hoveredComposerReference',
+] as const satisfies readonly FlashBoardStoreStateKey[];
+
+export const FLASHBOARD_RETIRED_BOARD_WORKSPACE_STATE_KEYS = [] as const satisfies readonly FlashBoardStoreStateKey[];
+
+export interface FlashBoardStateClassification {
+  activeGeneration: readonly FlashBoardStoreStateKey[];
+  retiredBoardWorkspace: readonly FlashBoardStoreStateKey[];
+}
+
+export const FLASHBOARD_STATE_CLASSIFICATION = {
+  activeGeneration: FLASHBOARD_ACTIVE_GENERATION_STATE_KEYS,
+  retiredBoardWorkspace: FLASHBOARD_RETIRED_BOARD_WORKSPACE_STATE_KEYS,
+} as const satisfies FlashBoardStateClassification;
+
+export type FlashBoardService = 'piapi' | 'kieai' | 'evolink' | 'cloud' | 'elevenlabs' | 'suno';
+export type FlashBoardOutputType = 'video' | 'image' | 'audio';
+export type FlashBoardMediaType = 'video' | 'image' | 'audio';
+export type FlashBoardSunoVocalGender = 'm' | 'f';
+
+export interface FlashBoardVoiceSettings {
+  speed?: number;
+  stability?: number;
+  similarityBoost?: number;
+  style?: number;
+  useSpeakerBoost?: boolean;
+}
+
+export interface FlashBoardMultiShotPrompt {
+  index: number;
+  prompt: string;
+  duration: number;
+}
+
+export interface FlashBoardComposerState {
+  isOpen: boolean;
+  generateAudio: boolean;
+  multiShots: boolean;
+  multiPrompt: FlashBoardMultiShotPrompt[];
+  service?: FlashBoardService;
+  providerId?: string;
+  version?: string;
+  outputType?: FlashBoardOutputType;
+  voiceId?: string;
+  voiceName?: string;
+  languageOverride?: boolean;
+  languageCode?: string;
+  outputFormat?: string;
+  voiceSettings?: FlashBoardVoiceSettings;
+  sunoCustomMode?: boolean;
+  sunoInstrumental?: boolean;
+  sunoStyle?: string;
+  sunoTitle?: string;
+  sunoNegativeTags?: string;
+  sunoVocalGender?: FlashBoardSunoVocalGender;
+  sunoStyleWeight?: number;
+  sunoWeirdnessConstraint?: number;
+  sunoAudioWeight?: number;
+  startMediaFileId?: string;
+  endMediaFileId?: string;
+  referenceMediaFileIds: string[];
+}
+
+export type FlashBoardComposerReferenceRole = 'start' | 'end' | 'reference';
+
+export interface FlashBoardHoveredComposerReference {
+  mediaFileId: string;
+  role: FlashBoardComposerReferenceRole;
+}
+
+export interface FlashBoardActiveGenerationRecord {
+  id: string;
+  kind: 'generation';
+  createdAt: number;
+  updatedAt: number;
+  request?: FlashBoardGenerationRequest;
+  job?: FlashBoardJobState;
+  result?: FlashBoardResult;
+}
+
+export interface FlashBoardGenerationRequest {
+  service: FlashBoardService;
+  providerId: string;
+  version: string;
+  outputType?: FlashBoardOutputType;
+  mode?: string;
+  prompt: string;
+  negativePrompt?: string;
+  duration?: number;
+  aspectRatio?: string;
+  imageSize?: string;
+  generateAudio?: boolean;
+  multiShots?: boolean;
+  multiPrompt?: FlashBoardMultiShotPrompt[];
+  voiceId?: string;
+  voiceName?: string;
+  languageOverride?: boolean;
+  languageCode?: string;
+  outputFormat?: string;
+  voiceSettings?: FlashBoardVoiceSettings;
+  sunoCustomMode?: boolean;
+  sunoInstrumental?: boolean;
+  sunoStyle?: string;
+  sunoTitle?: string;
+  sunoNegativeTags?: string;
+  sunoVocalGender?: FlashBoardSunoVocalGender;
+  sunoStyleWeight?: number;
+  sunoWeirdnessConstraint?: number;
+  sunoAudioWeight?: number;
+  startMediaFileId?: string;
+  endMediaFileId?: string;
+  referenceMediaFileIds: string[];
+}
+
+export interface FlashBoardJobState {
+  status: 'draft' | 'queued' | 'processing' | 'completed' | 'failed' | 'canceled';
+  remoteTaskId?: string;
+  progress?: number;
+  startedAt?: number;
+  completedAt?: number;
+  error?: string;
+}
+
+export interface FlashBoardResult {
+  mediaFileId: string;
+  mediaType: FlashBoardMediaType;
+  duration?: number;
+  width?: number;
+  height?: number;
+}
+
+export interface FlashBoardGenerationMetadata {
+  mediaFileId: string;
+  service?: FlashBoardService;
+  providerId: string;
+  version: string;
+  outputType?: FlashBoardOutputType;
+  mediaType?: FlashBoardMediaType;
+  prompt: string;
+  negativePrompt?: string;
+  duration?: number;
+  aspectRatio?: string;
+  imageSize?: string;
+  generateAudio?: boolean;
+  multiShots?: boolean;
+  multiPrompt?: FlashBoardMultiShotPrompt[];
+  voiceId?: string;
+  voiceName?: string;
+  languageOverride?: boolean;
+  languageCode?: string;
+  outputFormat?: string;
+  voiceSettings?: FlashBoardVoiceSettings;
+  sunoCustomMode?: boolean;
+  sunoInstrumental?: boolean;
+  sunoStyle?: string;
+  sunoTitle?: string;
+  sunoNegativeTags?: string;
+  sunoVocalGender?: FlashBoardSunoVocalGender;
+  sunoStyleWeight?: number;
+  sunoWeirdnessConstraint?: number;
+  sunoAudioWeight?: number;
+  startMediaFileId?: string;
+  endMediaFileId?: string;
+  referenceMediaFileIds: string[];
+  createdAt: string;
+}
